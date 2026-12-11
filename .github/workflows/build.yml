@@ -1,0 +1,78 @@
+name: RAM Studio APK Builder
+on:
+  push:
+    paths:
+      - RAMEditor.zip
+      - .github/workflows/build.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Extract project safely
+        run: |
+          python3 - <<'PY'
+          import pathlib, stat, zipfile
+          dest = pathlib.Path('ram-build').resolve(); dest.mkdir()
+          with zipfile.ZipFile('RAMEditor.zip') as z:
+              seen=set()
+              if sum(i.file_size for i in z.infolist()) > 100_000_000: raise ValueError('ZIP too large')
+              for i in z.infolist():
+                  p=pathlib.PurePosixPath(i.filename)
+                  if p.is_absolute() or '..' in p.parts or '\\' in i.filename or stat.S_ISLNK(i.external_attr >> 16) or i.filename in seen:
+                      raise ValueError('Unsafe ZIP path: '+i.filename)
+                  seen.add(i.filename)
+              z.extractall(dest)
+          for f in ['package.json','capacitor.config.json','www/index.html','scripts/prepare.sh','scripts/test.sh','companion/build.gradle','editor/MemoryPlugin.java']:
+              if not (dest/f).is_file(): raise ValueError('Missing '+f)
+          PY
+      - name: Android SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Test and prepare Capacitor
+        working-directory: ram-build
+        run: |
+          bash scripts/test.sh
+          npm install --no-audit --no-fund
+          bash scripts/prepare.sh
+      - name: Optional persistent debug signing key
+        env:
+          KEY_B64: ${{ secrets.RAM_DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ -n "$KEY_B64" ]; then
+            printf '%s' "$KEY_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+          elif [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug,O=Android,C=US'
+          fi
+      - name: Build both signed test APKs
+        working-directory: ram-build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug :ramtarget:assembleDebug --no-daemon
+      - name: Collect and verify APKs
+        run: |
+          mkdir -p release
+          cp ram-build/android/app/build/outputs/apk/debug/app-debug.apk release/RAMStudio-v0.2.0.apk
+          cp ram-build/android/ramtarget/build/outputs/apk/debug/ramtarget-debug.apk release/RAMTestTarget-v0.2.0.apk
+          SIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$SIGNER" verify --print-certs release/RAMStudio-v0.2.0.apk > /tmp/editor-cert.txt
+          "$SIGNER" verify --print-certs release/RAMTestTarget-v0.2.0.apk > /tmp/target-cert.txt
+          diff <(grep 'certificate SHA-256 digest' /tmp/editor-cert.txt) <(grep 'certificate SHA-256 digest' /tmp/target-cert.txt)
+          cd release && sha256sum *.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RAMStudio-Android-v0.2.0
+          path: release/
+          if-no-files-found: error
