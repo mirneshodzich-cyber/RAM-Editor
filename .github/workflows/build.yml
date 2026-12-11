@@ -46,7 +46,7 @@ jobs:
         run: |
           command -v sdkmanager
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner"
       - name: Test and prepare Capacitor
         working-directory: ram-build
         run: |
