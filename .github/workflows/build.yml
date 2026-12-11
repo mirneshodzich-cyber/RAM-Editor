@@ -37,8 +37,13 @@ jobs:
           for f in ['package.json','capacitor.config.json','www/index.html','scripts/prepare.sh','scripts/test.sh','companion/build.gradle','editor/MemoryPlugin.java']:
               if not (dest/f).is_file(): raise ValueError('Missing '+f)
           PY
+      - name: Configure Android SDK
+        uses: android-actions/setup-android@v3
       - name: Android SDK
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+        run: |
+          command -v sdkmanager
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner
       - name: Test and prepare Capacitor
         working-directory: ram-build
         run: |
